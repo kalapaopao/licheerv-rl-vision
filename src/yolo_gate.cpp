@@ -187,6 +187,7 @@ void AsyncYoloWorker::worker_loop() {
             w = pending_w_;
             h = pending_h_;
             has_pending_ = false;
+            busy_.store(true, std::memory_order_relaxed);
         }
 
         ImageView view{};
@@ -205,6 +206,7 @@ void AsyncYoloWorker::worker_loop() {
             gate_buffer_->publish(snap);
             inferred_.fetch_add(1, std::memory_order_relaxed);
         }
+        busy_.store(false, std::memory_order_relaxed);
     }
 }
 

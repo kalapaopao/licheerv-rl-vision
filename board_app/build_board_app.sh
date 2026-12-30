@@ -87,7 +87,7 @@ echo "=== Linking unified camera ==="
     -Wl,--gc-sections \
     -Wl,-rpath,/mnt/system/usr/lib:/mnt/system/usr/lib/3rd:/usr/bin/lib \
     -lsys -lvpu -lvenc -lisp -lisp_algo -lae -lawb -laf \
-    -lcvi_bin -lcvi_bin_isp -lini -lpthread -latomic -lm
+    -lcvi_bin -lcvi_bin_isp -lini -lpthread -latomic -ldl -lm
 
 ls -lh "$OUT/camera"
 file "$OUT/camera"

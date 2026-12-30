@@ -159,6 +159,7 @@ public:
     uint64_t frames_submitted() const { return submitted_.load(std::memory_order_relaxed); }
     uint64_t frames_inferred() const { return inferred_.load(std::memory_order_relaxed); }
     uint64_t frames_dropped() const { return dropped_.load(std::memory_order_relaxed); }
+    bool is_busy() const { return busy_.load(std::memory_order_relaxed); }
 
 private:
     void worker_loop();
@@ -182,6 +183,7 @@ private:
     std::atomic<uint64_t> submitted_{0};
     std::atomic<uint64_t> inferred_{0};
     std::atomic<uint64_t> dropped_{0};
+    std::atomic<bool> busy_{false};
 };
 
 } // namespace rl_vision

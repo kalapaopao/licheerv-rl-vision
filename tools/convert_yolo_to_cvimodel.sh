@@ -31,6 +31,7 @@ run_calibration.py "$WORK_DIR/rm2027_yolo_320.mlir" \
 model_deploy.py \
   --mlir "$WORK_DIR/rm2027_yolo_320.mlir" \
   --quantize INT8 \
+  --quant_input \
   --calibration_table "$WORK_DIR/rm2027_yolo_320_cali_table" \
   --processor cv181x \
   --model "$OUT_CVI"

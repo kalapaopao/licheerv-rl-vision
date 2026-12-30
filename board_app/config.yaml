@@ -5,8 +5,8 @@
 # ---- 曝光与增益（与 front_camera.json / 采集工具统一 1500us 低曝光，防拖影 + 凸显灯条与绿圆灯）----
 exposure_mode: manual
 manual_exposure_us: 1500
-# 1024=1x 原始低噪，2048=2x 轻微提亮；dgain/ispgain 保持 1024
-manual_analog_gain_x1024: 2048
+# 1024=1x 原始最低底噪（推荐，大幅减少关 TNR 后的暗部动态噪点）；2048=2x 提亮；dgain/ispgain 保持 1024
+manual_analog_gain_x1024: 1024
 manual_digital_gain_x1024: 1024
 manual_isp_gain_x1024: 1024
 
@@ -24,8 +24,8 @@ black_level_b: 256
 tnr_enable: false
 
 # ---- 网页预览与零丢帧录像（为 128MB 内存与 SD 卡带宽留足余量）----
-# 75 = 单帧约 20~28KB，既能看清目标又将 SD 写入降至 ~0.65MB/s（有效范围 50..95）
-jpeg_quality: 75
+# 85 = 边缘更清晰少发糊（单帧约 30~45KB，SD 写入仍仅 ~1.0MB/s；有效范围 50..95）
+jpeg_quality: 85
 # 录像/编码抽帧步长：3 = 80/3 ≈ 26.7fps 连续完整录像（不影响 80fps 视觉识别与 50Hz RL 控制！）
 # 如需 40fps 可改为 2；默认 3 在内存带宽与防丢段完整性上余量最大
 record_stride: 3
@@ -54,11 +54,11 @@ yuv_u_max: 115
 yuv_v_max: 112
 yuv_chroma_excess_min: 28
 white_core_fusion: true
-# 异步 TPU YOLO 双轨门控配置（false=纯传统80fps绿圆+卡尔曼；true=双轨接力+YOLO阵营校验）
-yolo_gate_enable: false
+# 异步 TPU YOLO 双轨门控配置（true=启用最新 Sim+Real YOLOv8n INT8 TPU 门控+阵营校验；false=纯传统80fps绿圆+卡尔曼）
+yolo_gate_enable: true
 yolo_model: rm2027_yolo_320_int8.cvimodel
-# 敌方阵营颜色过滤：blue | red | any（赛前锁死敌方颜色）
-yolo_enemy_color: blue
+# 敌方阵营颜色过滤：any（红蓝都认，适合联调）| blue（仅认蓝方）| red（仅认红方，比赛前按敌方阵营锁死）
+yolo_enemy_color: any
 
 # ---- 相机内参（2次棋盘格53图联合实测标定 RMS=0.248px，与 front_camera.json 对齐）----
 cam_fx: 755.4

@@ -30,10 +30,12 @@
 #include <vector>
 
 #include "avi_mjpeg.h"
+#include "cvi_tpu_yolo_runner.hpp"
 #include "rl_vision/rl_policy_runner.hpp"
 #include "rl_vision/rl_vision_frontend.hpp"
 #include "rl_vision/uart_v2_codec.hpp"
 #include "uart_serial_posix.hpp"
+#include <memory>
 
 extern "C" {
 #include "sample_comm.h"
@@ -768,11 +770,6 @@ int main(int argc, char** argv) {
         else vcfg.yolo_gate.enemy_color = rl_vision::EnemyColorFilter::kAny;
     }
     const char* yolo_model_env = getenv("YOLO_MODEL_PATH");
-    if (g_yolo_gate_on) {
-        printf("YOLO_GATE_CFG model=%s enemy=%s\n",
-               yolo_model_env ? yolo_model_env : "(none)",
-               yolo_color_env ? yolo_color_env : "any");
-    }
     if (policy.is_loaded()) {
         vcfg.invert_180 = policy.meta().invert_180;
         vcfg.cam_pitch_nom_deg = policy.meta().cam_pitch_nom_deg;
@@ -780,6 +777,33 @@ int main(int argc, char** argv) {
         vcfg.outer_feature_version = static_cast<int>(policy.meta().outer_feature_version);
     }
     rl_vision::RlVisionFrontend vision(vcfg);
+
+    // 2b. Initialize SG2002 Hardware TPU Async YOLO Gate Worker (if enabled)
+    rl_vision::LetterboxTransform yolo_tf{};
+    yolo_tf.src_width = 1280;
+    yolo_tf.src_height = 720;
+    yolo_tf.src_crop_width = static_cast<int>(g_crop_width);
+    yolo_tf.dst_width = 320;
+    yolo_tf.dst_height = 320;
+    yolo_tf.keep_aspect_letterbox = true;
+
+    rl_vision::CviTpuYoloRunner yolo_runner;
+    std::unique_ptr<rl_vision::AsyncYoloWorker> yolo_worker;
+    std::vector<uint8_t> yolo_rgb_buf;
+    if (g_yolo_gate_on) {
+        std::string yerr;
+        if (yolo_model_env && *yolo_model_env && yolo_runner.init(yolo_model_env, yolo_tf, 0.28f, 0.45f, &yerr)) {
+            yolo_rgb_buf.resize(static_cast<size_t>(yolo_tf.dst_width) * yolo_tf.dst_height * 3);
+            yolo_worker = std::make_unique<rl_vision::AsyncYoloWorker>(&yolo_runner, &vision.yolo_gate_buffer());
+            yolo_worker->start();
+            printf("YOLO_TPU_READY model=%s enemy=%s anchors=%d input=320x320(%s) crop=%u\n",
+                   yolo_model_env, yolo_color_env ? yolo_color_env : "any",
+                   yolo_runner.num_anchors(), yolo_runner.is_int8_input() ? "int8" : "fp32", g_crop_width);
+        } else {
+            fprintf(stderr, "YOLO_TPU_INIT_FAILED: %s (continuing with traditional green-beacon fallback)\n",
+                    yerr.c_str());
+        }
+    }
 
     // 3. Open UART v2.1 serial port
     rl_vision::UartV2Serial uart;
@@ -987,7 +1011,7 @@ int main(int argc, char** argv) {
     unsigned long det_calls = 0, det_hits = 0, rl_steps = 0, flush_tick = 0;
     double vis_ms_sum = 0.0, rl_ms_sum = 0.0, last_vis_us = 0.0;
     uint64_t firstpts = 0, lastpts = 0, last_win_pts = 0;
-    double start = now_s(), report = start, next_rl_t = start, next_tx_t = start;
+    double start = now_s(), report = start, next_rl_t = start, next_tx_t = start, next_yolo_t = start;
     unsigned long last_encoded = 0, last_frame_count = 0;
     bool diag_applied = false, tuning_failed = false, manual_started = false;
     uint8_t uart_seq = 0;
@@ -1118,6 +1142,23 @@ int main(int argc, char** argv) {
                 vis_ms_sum += vis_dt_ms;
                 ++det_calls;
                 if (last_vout.detection.detected) ++det_hits;
+
+                // Feed SG2002 TPU AsyncYoloWorker only when TPU is idle & >=80ms (~12Hz) so 80fps CPU loop stays free!
+                if (yolo_worker && !yolo_worker->is_busy() && t >= next_yolo_t) {
+                    next_yolo_t = t + 0.080;
+                    rl_vision::nv12_to_letterbox_rgb320(
+                        y_va, uv_va,
+                        static_cast<int>(frame.stVFrame.u32Stride[0]),
+                        static_cast<int>(frame.stVFrame.u32Stride[1]),
+                        yolo_tf, yolo_rgb_buf);
+                    rl_vision::ImageView yimg{};
+                    yimg.format = rl_vision::PixelFormat::kRGB888;
+                    yimg.width = yolo_tf.dst_width;
+                    yimg.height = yolo_tf.dst_height;
+                    yimg.data0 = yolo_rgb_buf.data();
+                    yimg.stride0 = yolo_tf.dst_width * 3;
+                    yolo_worker->submit_frame(yimg, t);
+                }
 
                 // Optional OSD box (OFF when osd_enable: false so recorded AVI is 100% clean)
                 if (g_osd_on && (g_display_on || recording_enabled || session_active) && last_vout.detection.detected) {
@@ -1347,13 +1388,14 @@ int main(int argc, char** argv) {
             const double wfps = static_cast<double>(count - last_frame_count) / dt_w;
             const double wpts = (last_win_pts && lastpts > last_win_pts)
                 ? static_cast<double>(count - last_frame_count) * 1e6 / static_cast<double>(lastpts - last_win_pts) : 0.0;
-            printf("capture_frames=%lu host_fps=%.2f pts_fps=%.2f dups=%lu encoded=%lu enc_fps=%.1f avi_w=%lu drops=%lu/%lu rec=%d vis_ms=%.2f rl_ms=%.2f det=%lu/%lu dx=%+.3f dy=%+.3f tgt=%s(%d,v=%.1f) cmd=(%+.2f,%+.2f) uart_tx=%llu rx_mcu=%llu\n",
+            printf("capture_frames=%lu host_fps=%.2f pts_fps=%.2f dups=%lu encoded=%lu enc_fps=%.1f avi_w=%lu drops=%lu/%lu rec=%d vis_ms=%.2f rl_ms=%.2f det=%lu/%lu dx=%+.3f dy=%+.3f yolo=%.1fms/%db/%.2f tgt=%s(%d,v=%.1f) cmd=(%+.2f,%+.2f) uart_tx=%llu rx_mcu=%llu\n",
                    count, wfps, wpts, dups, enc, (enc - last_encoded) / dt_w,
                    avi_written.load(), venc_busy_drops.load(), avi_ring_drops.load(),
                    session_active ? 1 : 0,
                    det_calls ? (vis_ms_sum / det_calls) : 0.0,
                    rl_steps ? (rl_ms_sum / rl_steps) : 0.0,
                    det_hits, det_calls, last_vout.rl_obs.dx, last_vout.rl_obs.dy,
+                   last_vout.yolo_infer_ms, last_vout.yolo_boxes, last_vout.yolo_max_conf,
                    rl_vision::target_model_name(last_rout.active_target),
                    last_sw_state.latched ? 1 : 0,
                    last_sw_state.v_est_m_s,
@@ -1366,6 +1408,8 @@ int main(int argc, char** argv) {
         }
     }
 
+    if (yolo_worker) yolo_worker->stop();
+    yolo_runner.close();
     if (encoder_thread.joinable()) encoder_thread.join();
     if (session_active) {
         stop_recording_session(now_s(), "shutdown");

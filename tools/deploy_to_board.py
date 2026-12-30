@@ -41,6 +41,7 @@ def main() -> int:
         (root / "models" / "rm2027_outpost_parity.bin", "rm2027_outpost_parity.bin", False),
         (root / "models" / "best_hier_v3.rlp", "best_hier_v3.rlp", False),
         (root / "models" / "best_hier_v3_parity.bin", "best_hier_v3_parity.bin", False),
+        (root / "models" / "rm2027_yolo_320_int8.cvimodel", "rm2027_yolo_320_int8.cvimodel", False),
     ]
     text_files = [
         (root / "board_app" / "config.yaml", "config.yaml", False),
